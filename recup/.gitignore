@@ -1,0 +1,12 @@
+# Secrets : ne jamais publier
+.env
+cookies/*
+!cookies/LISEZMOI.md
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Fichiers temporaires du site
+telechargements_temp/
