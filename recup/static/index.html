@@ -524,6 +524,7 @@ async function api(url, opts) {
   try { r = await fetch(url, opts); }
   catch { throw new Error("Le serveur ne répond pas. Vérifie que la fenêtre de lancer.bat est toujours ouverte sur le PC."); }
   const data = await r.json().catch(() => ({ error: "Réponse illisible du serveur." }));
+  if (r.status === 401 && data.login) { location.href = "/login"; throw new Error("Mot de passe requis."); }
   if (!r.ok || data.error) throw new Error(data.error || "La requête a échoué.");
   return data;
 }

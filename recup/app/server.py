@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import hashlib
+import hmac
+import os
 import logging
 import shutil
 import threading
@@ -16,7 +20,9 @@ from starlette.applications import Starlette
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.middleware import Middleware
+from starlette.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
+                                 StreamingResponse)
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -273,15 +279,99 @@ def _janitor() -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(app):
-    shutil.rmtree(TEMP_DIR, ignore_errors=True)
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.rmtree(TEMP_DIR, ignore_errors=True)
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        traceback.print_exc()  # disque en lecture seule : on ne bloque pas le démarrage
     threading.Thread(target=_janitor, daemon=True).start()
     yield
     shutil.rmtree(TEMP_DIR, ignore_errors=True)
 
 
+# ------------------------------------------------------------ mot de passe
+# Si la variable d'environnement APP_PASSWORD est définie (obligatoire en ligne),
+# tout le site demande ce mot de passe. En local, sans APP_PASSWORD, rien ne change.
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+AUTH_COOKIE = "recup_auth"
+PUBLIC_PATHS = {"/login", "/api/login", "/favicon.ico"}
+
+
+def _auth_token() -> str:
+    return hmac.new(APP_PASSWORD.encode(), b"recup-v1", hashlib.sha256).hexdigest()
+
+
+class PasswordMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not APP_PASSWORD or scope["path"] in PUBLIC_PATHS:
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        if hmac.compare_digest(request.cookies.get(AUTH_COOKIE, ""), _auth_token()):
+            return await self.app(scope, receive, send)
+        if scope["path"].startswith("/api/"):
+            response = JSONResponse({"error": "Mot de passe requis.", "login": True}, status_code=401)
+        else:
+            response = RedirectResponse("/login", status_code=303)
+        return await response(scope, receive, send)
+
+
+LOGIN_HTML = """<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Récup</title>
+<script>(function(){var t=null;try{t=localStorage.getItem("theme")}catch(e){}
+if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";
+document.documentElement.dataset.theme=t})();</script>
+<style>
+:root{--fog:#EDEFF2;--surface:#fff;--ink:#161A23;--muted:#646B7E;--line:#D3D8E0;--signal:#3048F0;--bad:#A11D31;color-scheme:light}
+:root[data-theme=dark]{--fog:#12151C;--surface:#1B1F28;--ink:#ECEEF3;--muted:#9AA2B4;--line:#2E3442;--signal:#5468FF;--bad:#FF8A9C;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--fog);color:var(--ink);
+font:400 16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;padding:20px}
+form{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:24px}
+h1{font-size:30px;letter-spacing:-.03em;margin:0 0 4px}p{margin:0 0 18px;color:var(--muted)}
+input{width:100%;font:500 17px/1.2 inherit;padding:14px 12px;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--ink);outline:none}
+input:focus{border-color:var(--ink)}
+button{width:100%;margin-top:10px;min-height:52px;border:0;border-radius:14px;background:var(--signal);color:#fff;font:600 16px/1 inherit;cursor:pointer}
+#m{min-height:22px;margin-top:10px;color:var(--bad);font-size:14px}
+</style></head><body>
+<form id="f"><h1>Récup</h1><p>Entre le mot de passe pour continuer.</p>
+<label for="p" style="position:absolute;left:-9999px">Mot de passe</label>
+<input id="p" type="password" autocomplete="current-password" autofocus placeholder="Mot de passe">
+<button>Entrer</button><div id="m" role="alert"></div></form>
+<script>
+document.getElementById("f").addEventListener("submit",async function(e){e.preventDefault();
+var m=document.getElementById("m");m.textContent="";
+var r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({password:document.getElementById("p").value})});
+if(r.ok)location.href="/";else m.textContent="Mot de passe incorrect.";});
+</script></body></html>"""
+
+
+async def login_page(request: Request):
+    return HTMLResponse(LOGIN_HTML)
+
+
+async def api_login(request: Request):
+    if not APP_PASSWORD:
+        return JSONResponse({"ok": True})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not hmac.compare_digest(str(body.get("password", "")), APP_PASSWORD):
+        await asyncio.sleep(1)  # freine les essais au hasard
+        return _error("Mot de passe incorrect.", 401)
+    response = JSONResponse({"ok": True})
+    response.set_cookie(AUTH_COOKIE, _auth_token(), max_age=60 * 60 * 24 * 30, httponly=True,
+                        samesite="lax", secure=request.url.scheme == "https")
+    return response
+
+
 app = Starlette(
     routes=[
+        Route("/login", login_page),
+        Route("/api/login", api_login, methods=["POST"]),
         Route("/api/detect", api_detect),
         Route("/api/resolve", api_resolve, methods=["POST"]),
         Route("/api/status", api_status),
@@ -293,5 +383,6 @@ app = Starlette(
         Route("/zip/{job}", zip_all),
         Mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static"),
     ],
+    middleware=[Middleware(PasswordMiddleware)],
     lifespan=lifespan,
 )

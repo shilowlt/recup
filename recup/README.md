@@ -75,6 +75,15 @@ La session est enregistrée uniquement sur ton PC (`cookies/instagram_session.js
 
 Pour TikTok ou X, si un contenu demande d'être connecté, tu peux exporter les cookies avec l'extension **Get cookies.txt LOCALLY**, puis les mettre dans `cookies/tiktok.txt` ou `cookies/twitter.txt`.
 
+## Mettre en ligne (Vercel)
+
+1. Dans ton projet sur vercel.com, ouvre **Settings › Environment Variables** et ajoute :
+   - `APP_PASSWORD` : le mot de passe qui protège le site (obligatoire en ligne, sinon n'importe qui peut utiliser ton compte Instagram) ;
+   - `IG_SESSIONID` : la valeur du cookie `sessionid` de ton compte secondaire.
+2. Onglet **Deployments**, sur le dernier déploiement : **⋯ › Redeploy** (les variables ne sont prises en compte qu'après un nouveau déploiement).
+
+Limites propres à Vercel : une réponse ne peut pas dépasser 4,5 Mo (certaines grosses vidéos peuvent échouer), le « Charger plus » d'un profil peut parfois demander de relancer la recherche, et TikTok et Instagram bloquent plus souvent les serveurs que ta connexion de chez toi.
+
 ## Limites à connaître
 
 - **Snapchat** : seuls les comptes publics (créateurs, profils publics) ont une story accessible. Les stories réservées aux amis ne sont jamais récupérables, et c'est normal.

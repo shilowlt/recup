@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import mimetypes
+import os
 import re
 import shutil
 import subprocess
@@ -18,8 +19,14 @@ from pathlib import Path
 import requests
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-TEMP_DIR = BASE_DIR / "telechargements_temp"
-COOKIES_DIR = BASE_DIR / "cookies"
+# Sur un hébergeur « serverless » (Vercel…), seul /tmp est inscriptible.
+ON_SERVERLESS = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+if ON_SERVERLESS:
+    TEMP_DIR = Path("/tmp/recup_temp")
+    COOKIES_DIR = Path("/tmp/recup_cookies")
+else:
+    TEMP_DIR = BASE_DIR / "telechargements_temp"
+    COOKIES_DIR = BASE_DIR / "cookies"
 JOB_TTL_SECONDS = 60 * 60  # les fichiers sont supprimés au bout d'une heure
 
 BROWSER_UA = (
